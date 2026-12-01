@@ -426,4 +426,14 @@ if(window.AllotmentAndroid){
  window.v2bulk=function(){openModal('<h2>Quick seed entry</h2><p>One packet per line: plant | variety | quantity. Exact plant and variety matches are linked automatically; unmatched packets remain in inventory for manual assignment.</p><textarea id="v2bulktext" rows="8" placeholder="Carrot | Nantes 2 | 100"></textarea><button onclick="v2bulkSave()">Add packets</button>')};
  window.v2bulkSave=function(){const rows=$('v2bulktext').value.split(/\r?\n/).map(x=>x.split('|').map(y=>y.trim())).filter(x=>x[0]);if(!rows.length)return;let n=0,skipped=0;for(const [name,variety='',amount=''] of rows){const title=[name,variety].filter(Boolean).join(' - ');const norm=x=>String(x||'').trim().toLowerCase();const match=allPlants().find(p=>norm(p.name)===norm(name)&&norm(p.variety)===norm(variety));if(state.seeds.some(s=>norm(s.title)===norm(title)||(match&&s.plantId===match.id))){skipped++;continue}state.seeds.push({id:uid(),title,plantId:match?.id||'',amount,date:today(),expiry:'',location:'',notes:''});n++}save();closeModal();render();toast(n+' added; '+skipped+' possible duplicates skipped')};
 }
+</script><script>
+if(window.AllotmentAndroid && typeof AllotmentAndroid.changed==='function'){
+ const autoOriginalPersist=v5persist;
+ function autoSnapshot(){if(v5valid(state))AllotmentAndroid.changed(JSON.stringify({app:'my-allotment-planner',version:5,state:JSON.parse(v5raw())}));}
+ v5persist=function(){autoOriginalPersist();autoSnapshot()};
+ const autoSettings=renderSettings;
+ renderSettings=function(){return '<div class="card"><h2>Automatic backup</h2><p id="autoBackupStatus">Checking…</p><button onclick="autoSnapshot();AllotmentAndroid.chooseAuto()">Choose automatic backup file (Drive or device)</button> <button onclick="autoSnapshot();AllotmentAndroid.backupNow()">Back up now</button><p>Changes are saved after 30 seconds. Drive uploads are managed by the selected file provider. Local recovery history is available separately.</p></div>'+autoSettings()};
+ setInterval(()=>{const el=document.getElementById('autoBackupStatus');if(el)el.textContent=AllotmentAndroid.backupStatus()},1000);
+ setTimeout(autoSnapshot,2000);
+}
 </script></body></html>
