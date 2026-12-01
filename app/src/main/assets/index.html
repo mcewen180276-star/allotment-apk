@@ -429,11 +429,23 @@ if(window.AllotmentAndroid){
 </script><script>
 if(window.AllotmentAndroid && typeof AllotmentAndroid.changed==='function'){
  const autoOriginalPersist=v5persist;
- function autoSnapshot(){if(v5valid(state))AllotmentAndroid.changed(JSON.stringify({app:'my-allotment-planner',version:5,state:JSON.parse(v5raw())}));}
+ window.autoSnapshot=function(){if(v5valid(state))AllotmentAndroid.changed(JSON.stringify({app:'my-allotment-planner',version:5,state:JSON.parse(v5raw())}));};
  v5persist=function(){autoOriginalPersist();autoSnapshot()};
  const autoSettings=renderSettings;
  renderSettings=function(){return '<div class="card"><h2>Automatic backup</h2><p id="autoBackupStatus">Checking…</p><button onclick="autoSnapshot();AllotmentAndroid.chooseAuto()">Choose automatic backup file (Drive or device)</button> <button onclick="autoSnapshot();AllotmentAndroid.backupNow()">Back up now</button><p>Changes are saved after 30 seconds. Drive uploads are managed by the selected file provider. Local recovery history is available separately.</p></div>'+autoSettings()};
  setInterval(()=>{const el=document.getElementById('autoBackupStatus');if(el)el.textContent=AllotmentAndroid.backupStatus()},1000);
  setTimeout(autoSnapshot,2000);
+}
+</script><script>
+if(window.AllotmentAndroid){
+function v3bin(){return state.recycleBin||(state.recycleBin=[])}
+const v3delete=deleteRecord;deleteRecord=function(key,id){if(key!=='seeds')return v3delete(key,id);const item=state.seeds.find(x=>x.id===id);if(!item||!confirm('Move seed packet to recycle bin?'))return;v3bin().push({id:uid(),item,deleted:today()});state.seeds=state.seeds.filter(x=>x.id!==id);save();render()};
+window.v3restore=function(id){const r=v3bin().find(x=>x.id===id);if(!r)return;if(state.seeds.some(x=>x.id===r.item.id)){toast('Packet already exists');return}state.seeds.push(r.item);state.recycleBin=v3bin().filter(x=>x.id!==id);save();render()}
+renderSettings=function(){return `<h2>Settings & backup</h2><div class="card"><h3>Automatic backup</h3><p id="autoBackupStatus">Checking…</p><button onclick="autoSnapshot();AllotmentAndroid.chooseAuto()">Choose automatic backup file</button> <button onclick="autoSnapshot();AllotmentAndroid.backupNow()">Back up now</button><p>Changes backed up after 30 seconds. Drive handles cloud uploads separately.</p><button onclick="exportData()">Export separate backup</button> <button onclick="$ ('v3import').click()">Restore backup</button><input id="v3import" type="file" accept=".json,application/json" hidden onchange="importData(event)"><button onclick="v5recovery()">Recover missing seeds</button></div><div class="card"><h3>Seed recycle bin</h3>${v3bin().map(r=>`<p>${esc(r.item.title)} — ${esc(r.deleted)} <button data-id="${esc(r.id)}" onclick="v3restore(this.dataset.id)">Restore</button></p>`).join('')||'No deleted packets'}</div><div class="card"><h3>Local growing guidance</h3><textarea id="frostNote">${esc(state.settings.frostNote)}</textarea><button onclick="state.settings.frostNote=$('frostNote').value;save();toast('Saved')">Save note</button></div>`};
+const v3seeds=renderSeeds;renderSeeds=function(){return `<div class="card"><button onclick="v3bulkEdit()">Bulk assign varieties</button> <button onclick="v3labels()">Print seed labels</button></div>`+v3seeds()};
+window.v3bulkEdit=function(){openModal(`<h2>Bulk assign seed packets</h2><p>Select packets and their matching variety. Existing packet details are preserved.</p><form onsubmit="v3assign(event)">${state.seeds.map((s,i)=>`<label>${esc(s.title)}<select name="p${i}">${seedPlantOptions(s.plantId)}</select></label>`).join('')}<button>Save assignments</button></form>`)}
+window.v3assign=function(e){e.preventDefault();const f=new FormData(e.target);state.seeds.forEach((s,i)=>{const id=f.get('p'+i);if(id&&getPlant(id))s.plantId=id});save();closeModal();render();toast('Assignments saved')}
+window.v3labels=function(){openModal(`<h2>Seed labels</h2><div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">${state.seeds.map(s=>`<div style="border:1px solid;padding:12px;break-inside:avoid"><b>${esc(s.title)}</b><p>${esc(s.plantId?plantName(s.plantId):'')}</p><small>Packet date: ${esc(s.date||'')}</small></div>`).join('')}</div><button onclick="window.print()">Print labels</button>`)}
+const v3home=renderHome;renderHome=function(){const now=today(),soon=new Date();soon.setDate(soon.getDate()+90);const exp=state.seeds.filter(s=>s.expiry&&s.expiry<=dateISO(soon));return `<div class="card"><h3>Seed collection at a glance</h3><p>${state.seeds.length} packets • ${state.seeds.filter(s=>!s.plantId).length} unlinked • ${exp.length} expired or expiring within 90 days</p>${exp.slice(0,8).map(s=>`<p>${esc(s.title)} — ${esc(s.expiry)}</p>`).join('')}<button onclick="go('seeds')">Manage seeds</button></div>`+v3home()};
 }
 </script></body></html>
