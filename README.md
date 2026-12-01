@@ -1,2 +1,4 @@
-# Android V1 prototype
-Upload all files (including hidden .github) to a new GitHub repository. Actions > Build Android APK > Run workflow. Download the artifact and extract APK. This is a WebView packaging of V5.4, not a native rewrite. Existing 16 images are bundled. Export JSON from the existing website and import via Settings in Android. Google OAuth inside WebView is unsupported; keep the website for cloud backup. No native notifications or camera capture integration yet; image picker supported. Debug builds from separate CI runs may have different signing keys: do not uninstall without exporting backup. Stable release signing requires a persistent private keystore and configured CI secrets; not included. Build not tested locally.
+# Allotment Android V2 preview
+Upload all project files including .github and gradle.properties. Build using Actions.
+New: AndroidX build flags, Drive-compatible manual file picker backup/restore, recovery snapshot before restore, quick seed entry with exact matching and duplicate checks.
+Drive must be installed and exposed as a document provider. Direct OAuth, automatic sync, scanner, AI doctor, notifications, widgets, additional thumbnails and permanent signing are not implemented. Debug APK updates require the same signing key as the installed APK; export a backup before attempting installation.

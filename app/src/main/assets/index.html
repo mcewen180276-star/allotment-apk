@@ -412,8 +412,18 @@ init();
 </script><script>
 if(window.AllotmentAndroid){
  exportData=function(){AllotmentAndroid.exportBackup(JSON.stringify({app:'my-allotment-planner',version:5,state},null,2))};
- const androidSettings=renderSettings;renderSettings=function(){return '<div class="card"><b>Android backup</b><p>Use Export backup and Import backup below to transfer records. Google web sign-in is not supported inside this Android version. Keep your web app for cloud backups.</p><button onclick="exportData()">Export Android backup</button></div>'+androidSettings()};
- v5connect=function(){alert('Google sign-in is not available inside this Android build. Use your existing web app and transfer a JSON backup.');};
+ const androidSettings=renderSettings;renderSettings=function(){return '<div class="card"><b>Android backup</b><p>Use Export backup and Import backup below to transfer records. Choose Google Drive in the Android file picker to save or open a backup, if Drive is available on your device. Automatic Drive sync is not implemented.</p><button onclick="exportData()">Export Android backup</button></div>'+androidSettings()};
+ v5connect=function(){alert('Use Export Android backup and select Google Drive in the file picker. To restore, choose Import backup and select your JSON file from Drive. Direct sign-in and automatic sync are not implemented.');};
  window.print=function(){AllotmentAndroid.print()};
+}
+
+if(window.AllotmentAndroid){
+ const v2settings=renderSettings;
+ renderSettings=function(){return '<div class="card"><h2>Android V2 — backup tools</h2><button onclick="exportData()">Save backup to Drive or device</button> <button onclick="document.getElementById(&quot;v2import&quot;).click()">Restore backup file</button><input id="v2import" type="file" accept=".json,application/json" style="display:none" onchange="importData(event)"><p>Choose Drive in the system picker if available. Each restore preserves a local recovery snapshot first.</p></div>'+v2settings()};
+ importData=async function(e){const f=e.target.files?.[0];if(!f)return;try{const d=JSON.parse(await f.text());if(d.app!=='my-allotment-planner'||!v5valid(d.state))throw Error('Invalid allotment backup');if(!confirm('Restore '+v5counts(d.state)+'? Current: '+v5counts(state)))return;await v5journal(v5raw());state={...state,...d.state};save();render();toast('Backup restored')}catch(err){toast('Restore failed: '+err.message)}};
+ const v2seedRender=renderSeeds;
+ renderSeeds=function(){return '<div class="card"><button onclick="v2bulk()">Quick seed entry</button> <button onclick="v5recovery()">Recover missing seeds</button></div>'+v2seedRender()};
+ window.v2bulk=function(){openModal('<h2>Quick seed entry</h2><p>One packet per line: plant | variety | quantity. Exact plant and variety matches are linked automatically; unmatched packets remain in inventory for manual assignment.</p><textarea id="v2bulktext" rows="8" placeholder="Carrot | Nantes 2 | 100"></textarea><button onclick="v2bulkSave()">Add packets</button>')};
+ window.v2bulkSave=function(){const rows=$('v2bulktext').value.split(/\r?\n/).map(x=>x.split('|').map(y=>y.trim())).filter(x=>x[0]);if(!rows.length)return;let n=0,skipped=0;for(const [name,variety='',amount=''] of rows){const title=[name,variety].filter(Boolean).join(' - ');const norm=x=>String(x||'').trim().toLowerCase();const match=allPlants().find(p=>norm(p.name)===norm(name)&&norm(p.variety)===norm(variety));if(state.seeds.some(s=>norm(s.title)===norm(title)||(match&&s.plantId===match.id))){skipped++;continue}state.seeds.push({id:uid(),title,plantId:match?.id||'',amount,date:today(),expiry:'',location:'',notes:''});n++}save();closeModal();render();toast(n+' added; '+skipped+' possible duplicates skipped')};
 }
 </script></body></html>
