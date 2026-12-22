@@ -19,19 +19,50 @@ public class MainActivity extends Activity {
  web.setWebViewClient(new WebViewClient(){@Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){return loader.shouldInterceptRequest(r.getUrl());} @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){Uri u=r.getUrl();if(HOST.equals(u.getHost()))return false;if("https".equals(u.getScheme())||"http".equals(u.getScheme())){try{startActivity(new Intent(Intent.ACTION_VIEW,u));}catch(Exception ignored){} }return true;}});
  web.setWebChromeClient(new WebChromeClient(){@Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams p){if(chooser!=null)chooser.onReceiveValue(null);chooser=cb;try{startActivityForResult(p.createIntent(),10);}catch(Exception e){chooser=null;cb.onReceiveValue(null);}return true;}});
  web.addJavascriptInterface(new Bridge(),"AllotmentAndroid");web.loadUrl("https://"+HOST+"/assets/index.html"); }
+ final java.util.concurrent.ExecutorService weatherWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+ File metOfficeKeyFile(){return new File(getNoBackupFilesDir(),"met-office-key");}
+ String readMetOfficeKey(){try(FileInputStream in=new android.util.AtomicFile(metOfficeKeyFile()).openRead()){byte[] b=new byte[1024];int n=in.read(b);return n>0?new String(b,0,n,StandardCharsets.UTF_8).trim():"";}catch(Exception e){return "";}}
+ void sendWeatherResult(int requestId,int status,String body){
+   final String js="window.metOfficeResult && window.metOfficeResult("+requestId+","+status+","+org.json.JSONObject.quote(body)+")";
+   runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&web!=null)web.evaluateJavascript(js,null);});
+ }
+ void fetchMetOffice(int requestId,String latitude,String longitude){
+   java.net.HttpURLConnection conn=null;
+   try{
+     String key=readMetOfficeKey();
+     if(key.isEmpty()){sendWeatherResult(requestId,401,"");return;}
+     double lat=Double.parseDouble(latitude),lon=Double.parseDouble(longitude);
+     if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180){sendWeatherResult(requestId,400,"");return;}
+     String url="https://data.hub.api.metoffice.gov.uk/sitespecific/v0/point/daily?latitude="+lat+"&longitude="+lon+"&includeLocationName=true&excludeParameterMetadata=false";
+     conn=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();
+     conn.setRequestMethod("GET");conn.setInstanceFollowRedirects(false);
+     conn.setConnectTimeout(10000);conn.setReadTimeout(12000);
+     conn.setRequestProperty("apikey",key);conn.setRequestProperty("Accept","application/json");
+     int status=conn.getResponseCode();
+     if(status!=200){sendWeatherResult(requestId,status,"");return;}
+     try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+       byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>2000000)throw new IOException("Forecast response too large");out.write(buf,0,n);}
+       sendWeatherResult(requestId,status,new String(out.toByteArray(),StandardCharsets.UTF_8));
+     }
+   }catch(Exception e){sendWeatherResult(requestId,0,"");}
+   finally{if(conn!=null)conn.disconnect();}
+ }
  class Bridge {
- @JavascriptInterface public String weatherSettings(){android.content.SharedPreferences p=WeatherWorker.prefs(MainActivity.this);org.json.JSONObject j=new org.json.JSONObject();try{for(String k:new String[]{"enabled","frostOn","windOn","rainOn","heatOn"})j.put(k,p.getBoolean(k,!k.equals("enabled")));for(String k:new String[]{"frost","wind","rain","heat"})j.put(k,p.getFloat(k,k.equals("frost")?2:k.equals("wind")?35:k.equals("rain")?15:25));j.put("status",p.getString("status","Not checked yet"));}catch(Exception e){}return j.toString();}
- @JavascriptInterface public void weatherLocation(String loc,String name){WeatherWorker.prefs(MainActivity.this).edit().putString("loc",loc).putString("name",name).apply();}
- @JavascriptInterface public void weatherSave(String json){runOnUiThread(()->{try{org.json.JSONObject j=new org.json.JSONObject(json);android.content.SharedPreferences.Editor e=WeatherWorker.prefs(MainActivity.this).edit();for(String k:new String[]{"enabled","frostOn","windOn","rainOn","heatOn"})e.putBoolean(k,j.getBoolean(k));for(String k:new String[]{"frost","wind","rain","heat"})e.putFloat(k,(float)j.getDouble(k));e.remove("lastAlert").apply();if(j.getBoolean("enabled")){if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},71);WeatherWorker.schedule(MainActivity.this);}else{androidx.work.WorkManager.getInstance(MainActivity.this).cancelUniqueWork("weather");androidx.work.WorkManager.getInstance(MainActivity.this).cancelUniqueWork("weather-now");}}catch(Exception ex){android.widget.Toast.makeText(MainActivity.this,"Could not save alerts",1).show();}});}
- @JavascriptInterface public void weatherTest(){runOnUiThread(()->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},71);return;}WeatherWorker.notify(MainActivity.this,"Test weather notification","Your allotment notification channel is working.");});}
-
- @JavascriptInterface public void speakInput(){runOnUiThread(()->{try{Intent i=new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,"en-GB");startActivityForResult(i,42);}catch(Exception e){android.widget.Toast.makeText(MainActivity.this,"Speech recognition unavailable",1).show();}});}
-
+ @JavascriptInterface public boolean hasMetOfficeKey(){return !readMetOfficeKey().isEmpty();}
+ @JavascriptInterface public void setMetOfficeKey(String key){try{
+   String k=key==null?"":key.trim();
+   if(k.isEmpty()){new android.util.AtomicFile(metOfficeKeyFile()).delete();return;}
+   if(k.length()>512||k.matches(".*\\s.*"))throw new IllegalArgumentException("Invalid API key");
+   atomicSave(metOfficeKeyFile(),k);
+ }catch(IOException e){throw new IllegalStateException("Unable to store key");}}
+ @JavascriptInterface public void requestMetOffice(int requestId,String latitude,String longitude){
+   weatherWorker.execute(()->fetchMetOffice(requestId,latitude,longitude));
+ }
  @JavascriptInterface public void changed(String json){runOnUiThread(()->queueBackup(json));}
  @JavascriptInterface public String backupStatus(){return backupStatus;}
  @JavascriptInterface public void backupNow(){runOnUiThread(()->{dirty=true;writeAutomatic();});}
  @JavascriptInterface public void chooseAuto(){runOnUiThread(()->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"allotment-auto-backup.json");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(i,12);});}
  @JavascriptInterface public void exportBackup(String json){runOnUiThread(()->{pending=json;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"allotment-backup.json");startActivityForResult(i,11);});} @JavascriptInterface public void print(){runOnUiThread(()->((PrintManager)getSystemService(PRINT_SERVICE)).print("Allotment",web.createPrintDocumentAdapter("Allotment"),null));}}
- @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==42&&result==RESULT_OK&&data!=null){java.util.ArrayList<String> words=data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);if(words!=null&&!words.isEmpty())web.evaluateJavascript("smartVoiceResult("+org.json.JSONObject.quote(words.get(0))+")",null);}if(req==12&&result==RESULT_OK&&data!=null&&data.getData()!=null){try{Uri u=data.getData();getContentResolver().takePersistableUriPermission(u,data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));prefs().edit().putString("uri",u.toString()).apply();dirty=true;writeAutomatic();}catch(Exception e){backupStatus="Provider does not grant persistent access; use manual export";}}if(req==10&&chooser!=null){chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));chooser=null;}if(req==11&&result==RESULT_OK&&data!=null&&pending!=null){try(OutputStream o=getContentResolver().openOutputStream(data.getData())){o.write(pending.getBytes(StandardCharsets.UTF_8));android.widget.Toast.makeText(this,"Backup saved",0).show();}catch(Exception e){android.widget.Toast.makeText(this,"Backup failed",1).show();}finally{pending=null;}}}
+ @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==12&&result==RESULT_OK&&data!=null&&data.getData()!=null){try{Uri u=data.getData();getContentResolver().takePersistableUriPermission(u,data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));prefs().edit().putString("uri",u.toString()).apply();dirty=true;writeAutomatic();}catch(Exception e){backupStatus="Provider does not grant persistent access; use manual export";}}if(req==10&&chooser!=null){chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));chooser=null;}if(req==11&&result==RESULT_OK&&data!=null&&pending!=null){try(OutputStream o=getContentResolver().openOutputStream(data.getData())){o.write(pending.getBytes(StandardCharsets.UTF_8));android.widget.Toast.makeText(this,"Backup saved",0).show();}catch(Exception e){android.widget.Toast.makeText(this,"Backup failed",1).show();}finally{pending=null;}}}
  @Override public void onBackPressed(){if(web.canGoBack())web.goBack();else new AlertDialog.Builder(this).setMessage("Close Allotment Planner?").setNegativeButton("Cancel",null).setPositiveButton("Close",(d,w)->finish()).show();}
 }
