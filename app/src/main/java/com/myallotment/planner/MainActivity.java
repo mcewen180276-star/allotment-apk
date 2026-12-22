@@ -21,7 +21,7 @@ public class MainActivity extends Activity {
  web.addJavascriptInterface(new Bridge(),"AllotmentAndroid");web.loadUrl("https://"+HOST+"/assets/index.html"); }
  final java.util.concurrent.ExecutorService weatherWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
  File metOfficeKeyFile(){return new File(getNoBackupFilesDir(),"met-office-key");}
- String readMetOfficeKey(){try(FileInputStream in=new android.util.AtomicFile(metOfficeKeyFile()).openRead()){byte[] b=new byte[1024];int n=in.read(b);return n>0?new String(b,0,n,StandardCharsets.UTF_8).trim():"";}catch(Exception e){return "";}}
+ String readMetOfficeKey(){try(FileInputStream in=new android.util.AtomicFile(metOfficeKeyFile()).openRead()){byte[] b=new byte[4096];int n=in.read(b);return n>0?new String(b,0,n,StandardCharsets.UTF_8).trim():"";}catch(Exception e){return "";}}
  void sendWeatherResult(int requestId,int status,String body){
    final String js="window.metOfficeResult && window.metOfficeResult("+requestId+","+status+","+org.json.JSONObject.quote(body)+")";
    runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&web!=null)web.evaluateJavascript(js,null);});
@@ -47,7 +47,49 @@ public class MainActivity extends Activity {
    }catch(Exception e){sendWeatherResult(requestId,0,"");}
    finally{if(conn!=null)conn.disconnect();}
  }
+ // Gemini uses a fixed HTTPS host and app-private, no-backup credential storage.
+ final java.util.concurrent.ExecutorService aiWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+ File geminiKeyFile(){return new File(getNoBackupFilesDir(),"gemini-api-key");}
+ String readGeminiKey(){try(FileInputStream in=new android.util.AtomicFile(geminiKeyFile()).openRead()){byte[] b=new byte[1024];int n=in.read(b);return n>0?new String(b,0,n,StandardCharsets.UTF_8).trim():"";}catch(Exception e){return "";}}
+ void sendGeminiResult(int requestId,int status,String body){
+   final String js="window.geminiResult && window.geminiResult("+requestId+","+status+","+org.json.JSONObject.quote(body)+")";
+   runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&web!=null)web.evaluateJavascript(js,null);});
+ }
+ void fetchGemini(int requestId,String operation,String model,String payload){
+   java.net.HttpURLConnection conn=null;
+   try{
+     String key=readGeminiKey();
+     if(key.isEmpty()){sendGeminiResult(requestId,401,"{}");return;}
+     boolean list="list".equals(operation),generate="generate".equals(operation);
+     if(!list&&(!generate||model==null||!model.matches("[-A-Za-z0-9_.]{1,120}")||payload==null||payload.length()>12000000)){sendGeminiResult(requestId,400,"{}");return;}
+     String url="https://generativelanguage.googleapis.com/v1beta/models"+(list?"?pageSize=100":"/"+model+":generateContent");
+     conn=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();
+     conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(12000);conn.setReadTimeout(65000);
+     conn.setRequestProperty("x-goog-api-key",key);conn.setRequestProperty("Accept","application/json");
+     if(generate){byte[] data=payload.getBytes(StandardCharsets.UTF_8);conn.setRequestMethod("POST");conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json");conn.setFixedLengthStreamingMode(data.length);try(OutputStream out=conn.getOutputStream()){out.write(data);}}
+     else conn.setRequestMethod("GET");
+     int status=conn.getResponseCode();
+     InputStream stream=status>=200&&status<300?conn.getInputStream():conn.getErrorStream();
+     if(stream==null){sendGeminiResult(requestId,status,"{}");return;}
+     try(InputStream in=stream;ByteArrayOutputStream out=new ByteArrayOutputStream()){
+       byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>3000000)throw new IOException("AI response too large");out.write(buf,0,n);}
+       String body=new String(out.toByteArray(),StandardCharsets.UTF_8);
+       sendGeminiResult(requestId,status,body.replace(key,"[redacted]"));
+     }
+   }catch(Exception e){sendGeminiResult(requestId,0,"{}");}
+   finally{if(conn!=null)conn.disconnect();}
+ }
  class Bridge {
+ @JavascriptInterface public boolean hasGeminiKey(){return !readGeminiKey().isEmpty();}
+ @JavascriptInterface public void setGeminiKey(String key){try{
+   String k=key==null?"":key.trim();
+   if(k.isEmpty()){new android.util.AtomicFile(geminiKeyFile()).delete();return;}
+   if(k.length()<10||k.length()>512||k.matches(".*\\s.*"))throw new IllegalArgumentException("Invalid API key");
+   atomicSave(geminiKeyFile(),k);
+ }catch(IOException e){throw new IllegalStateException("Unable to store key");}}
+ @JavascriptInterface public void geminiRequest(int requestId,String operation,String model,String body){aiWorker.execute(()->fetchGemini(requestId,operation,model,body));}
+ @JavascriptInterface public void copyAiPrompt(String text){if(text==null||text.length()>200000)return;runOnUiThread(()->{try{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(clipboard==null)throw new IllegalStateException();clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Allotment AI prompt",text));android.widget.Toast.makeText(MainActivity.this,"Prompt copied",android.widget.Toast.LENGTH_SHORT).show();}catch(Exception e){android.widget.Toast.makeText(MainActivity.this,"Select and copy the prompt manually",android.widget.Toast.LENGTH_LONG).show();}});}
+
  @JavascriptInterface public String weatherSettings(){android.content.SharedPreferences p=WeatherWorker.prefs(MainActivity.this);org.json.JSONObject j=new org.json.JSONObject();try{for(String k:new String[]{"enabled","frostOn","windOn","rainOn","heatOn"})j.put(k,p.getBoolean(k,!k.equals("enabled")));for(String k:new String[]{"frost","wind","rain","heat"})j.put(k,p.getFloat(k,k.equals("frost")?2:k.equals("wind")?35:k.equals("rain")?15:25));j.put("status",p.getString("status","Not checked yet"));}catch(Exception e){}return j.toString();}
  @JavascriptInterface public void weatherLocation(String loc,String name){WeatherWorker.prefs(MainActivity.this).edit().putString("loc",loc).putString("name",name).apply();}
  @JavascriptInterface public void weatherSave(String json){runOnUiThread(()->{try{org.json.JSONObject j=new org.json.JSONObject(json);android.content.SharedPreferences.Editor e=WeatherWorker.prefs(MainActivity.this).edit();for(String k:new String[]{"enabled","frostOn","windOn","rainOn","heatOn"})e.putBoolean(k,j.getBoolean(k));for(String k:new String[]{"frost","wind","rain","heat"})e.putFloat(k,(float)j.getDouble(k));e.remove("lastAlert").apply();if(j.getBoolean("enabled")){if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},71);WeatherWorker.schedule(MainActivity.this);}else{androidx.work.WorkManager.getInstance(MainActivity.this).cancelUniqueWork("weather");androidx.work.WorkManager.getInstance(MainActivity.this).cancelUniqueWork("weather-now");}}catch(Exception ex){android.widget.Toast.makeText(MainActivity.this,"Could not save alerts",1).show();}});}
@@ -57,7 +99,7 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void setMetOfficeKey(String key){try{
    String k=key==null?"":key.trim();
    if(k.isEmpty()){new android.util.AtomicFile(metOfficeKeyFile()).delete();return;}
-   if(k.length()>512||k.matches(".*\\s.*"))throw new IllegalArgumentException("Invalid API key");
+   if(k.length()>2048||!k.matches("[!-~]+"))throw new IllegalArgumentException("Invalid API key");
    atomicSave(metOfficeKeyFile(),k);
  }catch(IOException e){throw new IllegalStateException("Unable to store key");}}
  @JavascriptInterface public void requestMetOffice(int requestId,String latitude,String longitude){

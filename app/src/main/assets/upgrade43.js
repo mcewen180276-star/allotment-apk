@@ -79,7 +79,7 @@ function wxHasKey(){try{return !!window.AllotmentAndroid?.hasMetOfficeKey?.()}ca
 function wxProvider(){return localStorage.getItem(wxProviderKey)==='open'?'open':wxHasKey()?'met':'open'}
 function wxLabel(p){return p==='met'?'Met Office':'Open-Meteo'}
 const wxPending=new Map();
-window.metOfficeResult=function(id,status,body){let p=wxPending.get(id);if(!p)return;wxPending.delete(id);clearTimeout(p.timer);if(status===200){try{p.resolve(JSON.parse(body))}catch(e){p.reject(Error('Invalid forecast response'))}}else p.reject(Error(status===401||status===403?'Check API key and Global Daily Spot subscription':status===429?'Daily API limit reached':status===0?'Connection unavailable':'Met Office HTTP '+status))};
+window.metOfficeResult=function(id,status,body){let p=wxPending.get(id);if(!p)return;wxPending.delete(id);clearTimeout(p.timer);if(status===200){try{p.resolve(JSON.parse(body))}catch(e){p.reject(Error('Invalid forecast response'))}}else p.reject(Error(status===0?'Connection unavailable (no response from Met Office)':'Met Office HTTP '+status+(status===401?' — key rejected. Check your API credentials in My Subscriptions.':status===403?' — key lacks access to the Global Daily Spot product.':status===429?' — API request limit reached.':status===400?' — forecast request not accepted.':status>=500?' — service temporarily unavailable.':'')))};
 let wxSequence=0;
 function wxNative(lat,lon){return new Promise((resolve,reject)=>{let id=++wxSequence,timer=setTimeout(()=>{wxPending.delete(id);reject(Error('Forecast request timed out'))},26000);wxPending.set(id,{resolve,reject,timer});try{AllotmentAndroid.requestMetOffice(id,lat,lon)}catch(e){clearTimeout(timer);wxPending.delete(id);reject(Error('Met Office requires the updated Android app'))}})}
 const wxNumber=x=>typeof x==='number'&&Number.isFinite(x)?x:null;
@@ -125,13 +125,62 @@ topWeather=async function(force=false){
     if(id!==topRequest)return;let w={loc,provider,at:Date.now(),days};try{localStorage.setItem(topWeatherKey,JSON.stringify(w))}catch(e){}topPaint(w);
   }catch(e){if(id!==topRequest)return;$('topWeatherStatus').textContent=wxLabel(provider)+' · '+(old?'cached forecast · ':'forecast unavailable · ')+(provider==='met'?e.message:'refresh to retry');wxUpdateAdvice()}
 };
+/* V4.3.3: accept copied credentials and test before switching providers. */
+let wxSetupStatus='',wxSetupBusy=false,wxSetupGeneration=0;
+function wxNormalizeKey(raw){
+ let v=String(raw??'').replace(/[\u200B-\u200D\u2060\uFEFF]/g,'').trim();
+ if(!v)return '';
+ // Recognise the field from a copied JSON credential, header line or labelled key.
+ try{const j=JSON.parse(v);if(typeof j==='string')v=j;else if(j&&typeof j==='object'){const k=Object.keys(j).find(k=>/^api[ _-]?key$/i.test(k));if(k&&typeof j[k]==='string')v=j[k];else return ''}}catch(e){}
+ const quoted=v.match(/(?:^|[\s'"])api[ _-]?key\s*[:=]\s*["']([^"']+)["']/i);
+ if(quoted)v=quoted[1];
+ else v=v.replace(/^\s*["']?api[ _-]?key["']?(?:\s*[:=]\s*|\s+)/i,'');
+ v=v.trim().replace(/^["'`]+|["'`]+$/g,'').replace(/\s/g,'');
+ if(!v||v.length>2048||!(/^[!-~]+$/).test(v)||/^(?:https?:\/\/|curl\b)/i.test(v))return '';
+ return v;
+}
+function wxSetupMessage(message){wxSetupStatus=message;const el=$('wxKeyStatus');if(el)el.textContent=message}
 function wxSettings(){
  const active=wxProvider(),configured=wxHasKey();
- return '<div class="card"><h2>Weather provider</h2><p>Current source: <b>'+wxLabel(active)+'</b></p><p>Connect your personal Met Office Weather DataHub key (Global Daily Spot free plan). No key is included in the project or gardening backup.</p><a href="https://datahub.metoffice.gov.uk/" target="_blank" rel="noopener">Open Met Office DataHub ↗</a><label>Met Office API key<input type="password" autocomplete="off" id="wxKeyInput" placeholder="'+(configured?'Key saved — enter to replace':'Paste API key')+'"></label><button onclick="wxSaveKey()">Save & use Met Office</button> '+(configured?'<button class="secondary" onclick="wxUse(\'met\')">Use saved Met Office key</button> <button class="secondary" onclick="wxClearKey()">Remove key</button> ':'')+'<button class="secondary" onclick="wxUse(\'open\')">Use Open-Meteo</button><p class="muted">Met Office daily data shows probability of rain/precipitation, rather than an invented rainfall total. Wind and frost guidance is based on the forecast, not official severe-weather alerts.</p><a href="https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings" target="_blank" rel="noopener">Official Met Office warnings ↗</a></div>'
+ return `<div class="card"><h2>Weather provider</h2><p>Current source: <b>${esc(wxLabel(active))}</b></p><p>Connect your personal Met Office Weather DataHub key (Global Daily Spot free plan).</p><button type="button" class="secondary" onclick="location.href='https://datahub.metoffice.gov.uk/'">Open Met Office DataHub ↗</button><label>Met Office API key<input type="password" autocomplete="off" id="wxKeyInput" placeholder="${configured?'Key saved — paste to replace':'Paste the API key from My Subscriptions'}" onpaste="wxPasteKey(event)"></label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:auto" onchange="$('wxKeyInput').type=this.checked?'text':'password'"> Show key temporarily</label><p class="muted">Pasted spaces, line breaks and an API key label are removed automatically. Your key is stored privately on this device, not in backups.</p><button type="button" onclick="wxSaveKey()" ${wxSetupBusy?'disabled':''}>Save key & test Met Office</button> ${configured?`<button class="secondary" type="button" onclick="wxTestKey(true)" ${wxSetupBusy?'disabled':''}>Test saved key & use Met Office</button> <button class="secondary" type="button" onclick="wxClearKey()">Remove key</button>`:''}<p id="wxKeyStatus" role="status">${esc(wxSetupStatus||(configured?'Key saved. Test to confirm access.':'No key saved.'))}</p><button class="secondary" type="button" onclick="wxUse('open')">Use Open-Meteo</button><p class="muted">Met Office daily data shows probability of rain/precipitation. Forecast guidance is not an official severe-weather warning.</p><button type="button" class="secondary" onclick="location.href='https://weather.metoffice.gov.uk/warnings-and-advice/uk-warnings'">Official Met Office warnings ↗</button></div>`;
 }
-function wxSaveKey(){let el=$('wxKeyInput'),key=el.value.trim();if(!key||key.length>512||/\s/.test(key))return toast('Paste a valid API key without spaces');if(!window.AllotmentAndroid?.setMetOfficeKey)return toast('Met Office key setup requires the Android app');try{AllotmentAndroid.setMetOfficeKey(key);el.value='';wxUse('met')}catch(e){toast('Could not save API key')}}
-function wxClearKey(){if(!confirm('Remove the saved Met Office key from this device?'))return;AllotmentAndroid.setMetOfficeKey('');wxUse('open')}
-function wxUse(provider){if(provider==='met'&&!wxHasKey())return toast('Add your Met Office key first');localStorage.setItem(wxProviderKey,provider);render();topWeather(true)}
+function wxPasteKey(e){let raw=e.clipboardData?.getData('text');if(typeof raw!=='string'||!raw)return;const k=wxNormalizeKey(raw);if(k){e.preventDefault();e.target.value=k;wxSetupMessage('Key pasted. Tap Save key & test Met Office.')}else wxSetupMessage('Could not find a key in the pasted text. Copy the API key from My Subscriptions.')}
+async function wxTestKey(activate=true){
+ if(wxSetupBusy)return;
+ if(!wxHasKey())return wxSetupMessage('Save a Met Office key first.');
+ let generation=++wxSetupGeneration,loc=$('topLocation').value;wxSetupBusy=true;wxSetupMessage('Contacting Met Office to verify your key…');
+ try{
+   let [lat,lon]=loc.split(','),days=wxMetDays(await wxNative(lat,lon));
+   if(!days.length||!days.some(d=>Number.isFinite(d.min)||Number.isFinite(d.max)))throw Error('Met Office accepted the key, but returned no usable forecast.');
+   if(generation!==wxSetupGeneration)return;
+   wxSetupMessage('Connected successfully to Met Office (HTTP 200).');
+   if(activate){
+     localStorage.setItem(wxProviderKey,'met');
+     localStorage.setItem(wxLocationKey,loc);
+     ++topRequest;
+     if($('topLocation').value===loc){let w={loc,provider:'met',at:Date.now(),days};try{localStorage.setItem(topWeatherKey,JSON.stringify(w))}catch(e){}topPaint(w)}
+     else topWeather(true);
+   }
+ }catch(e){if(generation===wxSetupGeneration)wxSetupMessage('Connection test failed: '+e.message)}
+ finally{wxSetupBusy=false;if(tab==='settings'&&generation===wxSetupGeneration)render()}
+}
+function wxSaveKey(){
+ if(wxSetupBusy)return;
+ let el=$('wxKeyInput'),key=wxNormalizeKey(el?.value);
+ if(!key)return wxSetupMessage('No usable key found. Copy the API key itself from the Met Office subscription.');
+ if(!window.AllotmentAndroid?.setMetOfficeKey)return wxSetupMessage('Met Office key setup requires the Android app.');
+ try{
+   // Preserve the current provider until the new credentials actually work.
+   const current=wxProvider();
+   localStorage.setItem(wxProviderKey,current==='met'?'met':'open');
+   AllotmentAndroid.setMetOfficeKey(key);
+   if(!wxHasKey())throw Error('Key was not saved');
+   el.value='';wxSetupMessage('Key saved. Checking Met Office…');
+   wxTestKey(true);
+ }catch(e){wxSetupMessage('Could not save the key on this device.')}
+}
+function wxClearKey(){if(!confirm('Remove the saved Met Office key from this device?'))return;++wxSetupGeneration;AllotmentAndroid.setMetOfficeKey('');wxSetupMessage('Key removed.');wxUse('open')}
+function wxUse(provider){if(provider==='met')return wxTestKey(true);++wxSetupGeneration;localStorage.setItem(wxProviderKey,'open');render();topWeather(true)}
 const wxOldSettings=renderSettings;renderSettings=function(){return wxSettings()+wxOldSettings()};
 const wxLine=document.querySelector('.wxline'),wxBtn=document.createElement('button');wxBtn.type='button';wxBtn.textContent='Weather settings';wxBtn.onclick=()=>go('settings');wxLine.append(wxBtn);
 const wxInit=init;init=async function(){let loc=localStorage.getItem(wxLocationKey)||wxOldRead()?.loc;if(loc&&Array.from($('topLocation').options).some(o=>o.value===loc))$('topLocation').value=loc;await wxInit()};
