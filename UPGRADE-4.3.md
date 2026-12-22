@@ -1,7 +1,7 @@
-# Allotment Planner 4.3
+# Allotment Planner 4.3.1
 
 Base: Allotment-Smart-Garden-4.2.1-fixed. Application ID com.myallotment.planner,
-versionCode 9, versionName 4.3. Signing configuration and GitHub workflow are unchanged.
+versionCode 10, versionName 4.3.1. Signing configuration and GitHub workflow are unchanged.
 Keep the existing APK installed; an update requires the original signing certificate.
 Export a separate backup before updating. Existing app storage origin and key, database,
 plot designs, diary, seeds and Android automatic-backup bridge are unchanged.
@@ -27,7 +27,7 @@ The search uses the bundled data and works offline.
 5. Met Office Global Daily Spot returns precipitation probabilities (not daily rainfall totals).
    The display uses available rain/precipitation likelihood, temperatures, and forecast gusts
    or wind, with frost/wind/wet-weather guidance. The official UK warning page is linked;
-   the app does not fetch official warning feeds or issue background weather notifications.
+   the app does not fetch official warning feeds. The restored prior background weather notifications still use Open-Meteo and are labelled separately.
    Network errors show a source-labelled cache when available, not silently relabelled forecasts.
 
 Met Office endpoint: https://data.hub.api.metoffice.gov.uk/sitespecific/v0/point/daily
@@ -36,7 +36,7 @@ Official docs: https://datahub.metoffice.gov.uk/docs/getting-started
 Pricing: https://datahub.metoffice.gov.uk/pricing/site-specific
 
 ## Validation
-Inline and external JavaScript syntax checked; HTML script structure checked;
+Inline and external JavaScript syntax checked; HTML script structure and manifest checked;
 forecast mapping and missing values exercised using synthetic fixtures. The Android
 APK and live Met Office API were not tested here (no Android toolchain or API key).
 A browser UI test was attempted but the local Chromium executable was unavailable.
